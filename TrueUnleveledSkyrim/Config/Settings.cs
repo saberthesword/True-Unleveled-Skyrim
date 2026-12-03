@@ -38,6 +38,10 @@ namespace TrueUnleveledSkyrim.Config
         public int RandomSeed { get; set; } = 0x54555331;
 
 
+        [Tooltip("If enabled, the patch is flagged as a light plugin (ESL) whenever it is allowed to be: every new record it creates needs a FormID in the light range, which means at most 2048 new records. Overrides of other plugins' records don't count. If the patch has more, it stays a normal plugin and the log says so. Run this patcher last in its Synthesis group, or alone, because patchers that run after it can add records the check didn't count. Don't change the flag in the middle of a playthrough.")]
+        public bool FlagAsLightPlugin { get; set; } = true;
+
+
         [Tooltip("If enabled, writes a text report of what happened to each NPC (spells, perks and custom perk trees received) and why NPCs got no spells.")]
         public bool WriteReport { get; set; } = false;
 

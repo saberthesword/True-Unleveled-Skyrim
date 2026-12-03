@@ -102,6 +102,45 @@ namespace TrueUnleveledSkyrim
             {
                 RunStage("Equipment rebalance", () => ItemsPatcher.PatchItems(state));
             }
+
+            // Last, so every record the patcher created is counted.
+            if (settings.FlagAsLightPlugin)
+                FlagAsLightPluginIfPossible(state);
+        }
+
+        // Flags the patch as a light plugin (ESL) when it is allowed to be one: every record it created has a FormID in the light range
+        // 0x800-0xFFF, which is at most 2048 new records. Overrides don't count, they keep the FormIDs of the plugin they came from.
+        // Otherwise the patch stays a normal plugin and the log says why.
+        private static void FlagAsLightPluginIfPossible(IPatcherState<ISkyrimMod, ISkyrimModGetter> state)
+        {
+            const uint lightRangeStart = 0x800;
+            const uint lightRangeEnd = 0xFFF;
+
+            uint newRecords = 0;
+            uint lowestID = uint.MaxValue;
+            uint highestID = 0;
+            foreach (var record in state.PatchMod.EnumerateMajorRecords())
+            {
+                // An override of another plugin's record is not a new record.
+                if (record.FormKey.ModKey != state.PatchMod.ModKey)
+                    continue;
+
+                ++newRecords;
+                lowestID = Math.Min(lowestID, record.FormKey.ID);
+                highestID = Math.Max(highestID, record.FormKey.ID);
+            }
+
+            if (newRecords > 0 && (lowestID < lightRangeStart || highestID > lightRangeEnd))
+            {
+                Console.WriteLine("Not flagged as a light plugin (ESL): " + newRecords + " new records with FormIDs 0x" + lowestID.ToString("X") + " to 0x" + highestID.ToString("X") +
+                    ", but the light range is 0x" + lightRangeStart.ToString("X") + " to 0x" + lightRangeEnd.ToString("X") + " (at most " + (lightRangeEnd - lightRangeStart + 1) + " new records).\n");
+                return;
+            }
+
+            // 0x200 is the light plugin (ESL) flag of the Skyrim plugin header.
+            state.PatchMod.ModHeader.Flags |= (SkyrimModHeader.HeaderFlag)0x200;
+            Console.WriteLine("Flagged the patch as a light plugin (ESL): " + newRecords + " new records" +
+                (newRecords > 0 ? " with FormIDs 0x" + lowestID.ToString("X") + " to 0x" + highestID.ToString("X") : "") + ".\n");
         }
     }
 }
