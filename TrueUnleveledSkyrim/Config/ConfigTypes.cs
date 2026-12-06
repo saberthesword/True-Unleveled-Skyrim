@@ -181,6 +181,12 @@ namespace TrueUnleveledSkyrim.Config
         // animates well in game is not checked, so test it.
         [JsonProperty] public bool AllowAnyCastStyle { get; set; } = false;
 
+        // Spells to carry over from the other versions of the NPC in the load order. The patch copies the one record that wins, so a spell that only
+        // a record that loses has (because a later plugin overrides the NPC without it) would be lost. Any spell matching this selector that any
+        // version of the NPC has is added back. Typical use: Plugins ["mihailscamp"] to keep the spells a mod added to its own NPCs.
+        // These spells are kept even if the rule's MustNotReceive would block them, but not if they are on the blacklist settings.
+        [JsonProperty] public SpellSelector CarryOverSpells { get; set; } = new();
+
         // If false, the NPC gets none of the regular distribution, only the MustReceive spells.
         [JsonProperty] public bool NaturalDistribution { get; set; } = true;
 

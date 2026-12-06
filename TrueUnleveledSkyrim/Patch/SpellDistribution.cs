@@ -255,6 +255,9 @@ namespace TrueUnleveledSkyrim.Patch
             // The must-not-receive selectors of every matching rule. Each keeps its own exception.
             public List<SpellBlockSelector> Blocking { get; } = new();
 
+            // The CarryOverSpells selectors of every matching rule.
+            public List<SpellSelector> CarryOver { get; } = new();
+
             public bool Blocks(ISpellGetter spell, SpellElement element, string? school, HashSet<string> keywords)
             {
                 foreach (SpellBlockSelector block in Blocking)
@@ -437,6 +440,7 @@ namespace TrueUnleveledSkyrim.Patch
 
                 CleanMatcher(rule, "Spell rule '" + rule.Name + "'");
                 rule.MustReceive = CleanSelector(rule.MustReceive);
+                rule.CarryOverSpells = CleanSelector(rule.CarryOverSpells);
                 rule.MustNotReceive = CleanBlockSelector(rule.MustNotReceive);
 
                 if (!HasNpcCriteria(rule))
@@ -509,6 +513,10 @@ namespace TrueUnleveledSkyrim.Patch
 
                 result.Blocking.Add(rule.Definition.MustNotReceive);
 
+                SpellSelector carryOver = rule.Definition.CarryOverSpells;
+                if (carryOver.SpellIDs.Count + carryOver.Plugins.Count + carryOver.Keywords.Count + carryOver.Elements.Count + carryOver.Schools.Count > 0)
+                    result.CarryOver.Add(carryOver);
+
                 PatchReport.Add(npc, "Spell rule applies: " + rule.Definition.Name);
             }
 
@@ -551,6 +559,9 @@ namespace TrueUnleveledSkyrim.Patch
         private static readonly HashSet<FormKey> encounterableNpcs = new();
         private static readonly HashSet<FormKey> givenNpcs = new();
 
+        // Every plugin of the load order, highest priority first, to look through all versions of an NPC.
+        private static readonly List<ISkyrimModGetter> loadOrderMods = new();
+
         // The blacklist settings. Spells in here are never given to anyone, not even by a spell rule that names them.
         private static readonly HashSet<string> globallyBlockedSpells = new(StringComparer.OrdinalIgnoreCase);
         private static readonly HashSet<ModKey> globallyBlockedPlugins = new();
@@ -576,6 +587,7 @@ namespace TrueUnleveledSkyrim.Patch
             compiledRules.Clear();
             spellGroups.Clear();
             givenNpcs.Clear();
+            loadOrderMods.Clear();
             globallyBlockedSpells.Clear();
             globallyBlockedPlugins.Clear();
             npcsGivenSpells = 0;
@@ -639,6 +651,7 @@ namespace TrueUnleveledSkyrim.Patch
             Reset();
             var settings = Patcher.ModSettings.Value.NPCs;
             LoadRules(state);
+            loadOrderMods.AddRange(state.LoadOrder.PriorityOrder.Select(listing => listing.Mod).OfType<ISkyrimModGetter>());
 
             foreach (var placedNpc in state.LoadOrder.PriorityOrder.PlacedNpc().WinningOverrides())
             {
@@ -1017,6 +1030,57 @@ namespace TrueUnleveledSkyrim.Patch
             return true;
         }
 
+        // Adds back the spells the rules want kept (CarryOverSpells) that another version of the NPC in the load order has but the winning record
+        // lacks. This happens when a later plugin overrides the NPC without a spell an earlier plugin gave it.
+        private static bool CarryOverSpells(Npc npc, NpcSpellRules rules, ILinkCache linkCache)
+        {
+            if (rules.CarryOver.Count == 0)
+                return false;
+
+            HashSet<FormKey> known = new();
+            HashSet<FormKey> visited = new();
+            foreach (var spellLink in npc.ActorEffect.EmptyIfNull())
+            {
+                known.Add(spellLink.FormKey);
+                foreach (ISpellGetter knownSpell in GetAllBaseSpells(spellLink, linkCache, visited))
+                    known.Add(knownSpell.FormKey);
+            }
+
+            List<ISpellGetter> toAdd = new();
+            int versionsSearched = 0;
+            foreach (ISkyrimModGetter mod in loadOrderMods)
+            {
+                if (!mod.Npcs.TryGetValue(npc.FormKey, out var version))
+                    continue;
+
+                ++versionsSearched;
+                foreach (var spellLink in version.ActorEffect.EmptyIfNull())
+                {
+                    if (known.Contains(spellLink.FormKey))
+                        continue;
+
+                    if (!spellLink.TryResolve(linkCache, out var spellRecord) || spellRecord is not ISpellGetter spell)
+                        continue;
+
+                    if (IsGloballyBlocked(spell))
+                        continue;
+
+                    SpellElement element = CustomPerksPatcher.GetSpellElement(spell, linkCache);
+                    HashSet<string> keywords = CustomPerksPatcher.GetSpellKeywords(spell, linkCache);
+                    string? school = GetSchoolName(spell);
+                    if (!rules.CarryOver.Any(selector => SelectorMatches(selector, spell, element, school, keywords)))
+                        continue;
+
+                    known.Add(spellLink.FormKey);
+                    toAdd.Add(spell);
+                    PatchReport.Add(npc, "Spell carried over from " + mod.ModKey.FileName.String + ": " + (spell.EditorID ?? spell.FormKey.ToString()));
+                }
+            }
+
+            PatchReport.Trace(npc, "Spell carry-over: looked through " + versionsSearched + " versions of this NPC in the load order, found " + toAdd.Count + " spells to carry over");
+            return AddSpells(npc, toAdd);
+        }
+
         // Gives the NPC the spells its rules say it must receive. Explicit spells are given as they are. Spells selected by plugin
         // are limited by the NPC's level, magicka and race, like regular spells. Races with their own casting animations only get
         // spells that cast like their vanilla ones. Anything the rules forbid is never given, even if another rule asks for it.
@@ -1178,8 +1242,9 @@ namespace TrueUnleveledSkyrim.Patch
                 if (editorId.Contains("template") || editorId.Contains("dummy") || editorId.Contains("test") || editorId.Contains("preset") || npcNameLower.Contains("preset")) return Skip(npc, "EditorID or name marks it as a template, dummy, test or preset");
             }
 
-            // The regular distribution first, so the spells a rule adds don't change which element or school the NPC counts as.
-            bool changed = false;
+            // Carried-over spells come first: they are real spells of the NPC, so the distribution after them counts them as known. Spells a rule
+            // adds with MustReceive come last, so they don't change which element or school the NPC counts as.
+            bool changed = rules is not null && CarryOverSpells(npc, rules, linkCache);
             if (rules is null || rules.NaturalDistribution)
                 changed |= DistributeRegularSpells(npc, linkCache, race, rules, groupAccess, isRestrictedRace, editorId, npcNameLower);
             else
