@@ -1184,6 +1184,7 @@ namespace TrueUnleveledSkyrim.Patch
             PatchReport.Start();
             unresolvablePerkKeys.Clear();
             npcsWithUnresolvablePerks = 0;
+            PerkCarryOver.Prepare(state);
 
             // Spells go out first so the class rebuild and perk distribution below see them.
             if (Patcher.ModSettings.Value.NPCs.DistributeSpells)
@@ -1230,6 +1231,7 @@ namespace TrueUnleveledSkyrim.Patch
                     wasChanged |= ChangeEquipment(npcCopy, Patcher.LinkCache);
                     wasChanged |= RelevelNPCSkills(npcCopy, state.LinkCache); // dynamic link cache to account for local class changes
                     wasChanged |= DistributeNPCPerks(npcCopy, state.LinkCache, vanillaCache);
+                    wasChanged |= PerkCarryOver.Apply(npcCopy, Patcher.LinkCache);
                     wasChanged |= SetFollowerScaling(npcCopy);
 
                     // Only NPCs that are written anyway are cleaned, so this doesn't add records just to fix another mod's broken references.
@@ -1258,6 +1260,7 @@ namespace TrueUnleveledSkyrim.Patch
                 Console.WriteLine("Removed perk entries that could not be found (xEdit would show them as errors) from " + npcsWithUnresolvablePerks + " NPCs. The missing perks: " +
                     string.Join(", ", unresolvablePerkKeys.Take(20)) + (unresolvablePerkKeys.Count > 20 ? ", ..." : "") + "\n");
 
+            PerkCarryOver.PrintSummary();
             SpellDistributor.PrintSummary();
             CustomPerksPatcher.PrintSummary();
             PatchReport.Write(state);

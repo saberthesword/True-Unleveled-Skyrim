@@ -156,6 +156,14 @@ namespace TrueUnleveledSkyrim.Config
         public bool UseCustomPerkTrees { get; set; } = true;
 
 
+        [Tooltip("For every NPC, perks that its version in one of these plugins has are kept if the winning record lacks them. This happens when a later plugin, such as an appearance patch, overrides the NPC without the perks an NPC mod gave it. Enter the NPC mod's plugin, for example mihailscamp.esp. Nothing has to be defined per NPC, and perks are only ever added.")]
+        public List<ModKey> CarryOverPerksFromNpcPlugins { get; set; } = new();
+
+
+        [Tooltip("For every NPC, perks created by any of these plugins are kept when any version of the NPC has them but the winning record lacks them. Enter the perk mod's plugin. Nothing has to be defined per NPC, and perks are only ever added.")]
+        public List<ModKey> CarryOverPerksFromPerkPlugins { get; set; } = new();
+
+
         [Tooltip("If enabled, NPCs that use magic are given extra spells from the load order that fit them: their element (fire, frost, shock, poison, summoning...), their magic school and their level. Only spells that can be learned from a spell tome are given out. Runs before classes and perks are built, so those take the new spells into account.")]
         public bool DistributeSpells { get; set; } = true;
 
