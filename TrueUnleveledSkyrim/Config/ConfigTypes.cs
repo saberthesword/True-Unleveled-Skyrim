@@ -103,6 +103,15 @@ namespace TrueUnleveledSkyrim.Config
         // Spell elements: Fire, Frost, Shock, Poison, Summoning, Necromancy. Classified the same way as in the spell distributor patcher.
         [JsonProperty] public List<string> RequiredSpellElements { get; set; } = new();
 
+        // Keywords (EditorIDs, for example a spear mod's weapon type keyword) that a weapon or armor the NPC has must carry; any one of them is enough.
+        // Everything the NPC can have counts: its inventory, its outfit, and for leveled lists every entry, since each one is a spawn chance.
+        // Inventory and outfit that come from the NPC's template are included.
+        [JsonProperty] public List<string> RequiredEquipmentKeywords { get; set; } = new();
+
+        // The NPC's skill in the tree's ProxyVanillaSkill has to be at least this for the tree to apply at all. 0 means no minimum.
+        // Each perk also has its own RequiredLevel, which is checked against the same skill.
+        [JsonProperty] public int MinSkillLevel { get; set; } = 0;
+
         [JsonProperty] public List<string> NameKeys { get; set; } = new();
         [JsonProperty] public List<string> ForbiddenKeys { get; set; } = new();
 

@@ -77,6 +77,9 @@ namespace TrueUnleveledSkyrim.Patch
         private static readonly List<CustomTree> trees = new();
         private static readonly Dictionary<FormKey, SpellInfo> spellInfoCache = new();
 
+        // Keyword EditorIDs of weapons and armor, so each item is only looked at once.
+        private static readonly Dictionary<FormKey, HashSet<string>> itemKeywordCache = new();
+
         // Diagnostics, printed by PrintSummary at the end of the NPC stage.
         private static int npcsEvaluated;
         private static int npcsWithSpells;
@@ -88,6 +91,7 @@ namespace TrueUnleveledSkyrim.Patch
         {
             trees.Clear();
             spellInfoCache.Clear();
+            itemKeywordCache.Clear();
             npcsEvaluated = 0;
             npcsWithSpells = 0;
             qualifiedCounts.Clear();
@@ -197,6 +201,7 @@ namespace TrueUnleveledSkyrim.Patch
                 definition.RequiredSpellKeywords ??= new();
                 definition.RequiredSpellIDs ??= new();
                 definition.RequiredSpellElements ??= new();
+                definition.RequiredEquipmentKeywords ??= new();
                 definition.NameKeys ??= new();
                 definition.ForbiddenKeys ??= new();
                 definition.BlockedPerkKeys ??= new();
@@ -420,6 +425,7 @@ namespace TrueUnleveledSkyrim.Patch
             private readonly ILinkCache linkCache;
             private HashSet<string>? actorKeywords;
             private HashSet<string>? factionIDs;
+            private HashSet<string>? equipmentKeywords;
             private SpellData? spells;
 
             public NpcTraits(Npc npc, IRaceGetter race, ILinkCache linkCache)
@@ -431,7 +437,84 @@ namespace TrueUnleveledSkyrim.Patch
 
             public HashSet<string> ActorKeywords => actorKeywords ??= CollectActorKeywords();
             public HashSet<string> FactionIDs => factionIDs ??= CollectFactionIDs();
+            public HashSet<string> EquipmentKeywords => equipmentKeywords ??= CollectEquipmentKeywords();
             public SpellData Spells => spells ??= CollectSpells();
+            // The keywords of every weapon and armor the NPC has or can spawn with: its inventory, its outfit, and every entry of a leveled list
+            // (each one is a spawn chance). Inventory and outfit inherited from a template are followed.
+            private HashSet<string> CollectEquipmentKeywords()
+            {
+                HashSet<string> keywords = new(StringComparer.OrdinalIgnoreCase);
+                HashSet<FormKey> visitedLists = new();
+
+                void AddKeywords(FormKey itemKey, IReadOnlyList<IFormLinkGetter<IKeywordGetter>>? itemKeywords)
+                {
+                    if (!itemKeywordCache.TryGetValue(itemKey, out HashSet<string>? ids))
+                    {
+                        ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var keywordLink in itemKeywords.EmptyIfNull())
+                        {
+                            if (keywordLink.TryResolve(linkCache, out var keyword) && keyword.EditorID is not null)
+                                ids.Add(keyword.EditorID.Trim());
+                        }
+
+                        itemKeywordCache[itemKey] = ids;
+                    }
+
+                    keywords.UnionWith(ids);
+                }
+
+                void AddItem(FormKey itemKey)
+                {
+                    if (itemKey == FormKey.Null || !linkCache.TryResolve(new FormLink<IItemGetter>(itemKey), out var item))
+                        return;
+
+                    switch (item)
+                    {
+                        case ILeveledItemGetter leveledList:
+                            if (!visitedLists.Add(leveledList.FormKey))
+                                return;
+
+                            foreach (var entry in leveledList.Entries.EmptyIfNull())
+                            {
+                                if (entry.Data is not null)
+                                    AddItem(entry.Data.Reference.FormKey);
+                            }
+
+                            break;
+                        case IWeaponGetter weapon:
+                            AddKeywords(weapon.FormKey, weapon.Keywords);
+                            break;
+                        case IArmorGetter armor:
+                            AddKeywords(armor.FormKey, armor.Keywords);
+                            break;
+                    }
+                }
+
+                INpcGetter? source = npc;
+                for (int depth = 0; depth < 8 && source is not null; ++depth)
+                {
+                    foreach (var entry in source.Items.EmptyIfNull())
+                        AddItem(entry.Item.Item.FormKey);
+
+                    if (source.DefaultOutfit.TryResolve(linkCache, out var outfit))
+                    {
+                        foreach (var target in outfit.Items.EmptyIfNull())
+                            AddItem(target.FormKey);
+                    }
+
+                    // The inventory can come from the template.
+                    if (!source.Configuration.TemplateFlags.HasFlag(NpcConfiguration.TemplateFlag.Inventory) || source.Template.IsNull)
+                        break;
+
+                    if (source.Template.TryResolve(linkCache, out var templateSpawn))
+                        source = templateSpawn as INpcGetter;
+                    else
+                        source = null;
+                }
+
+                return keywords;
+            }
+
             public bool HasSpells => spells is not null && (spells.IDs.Count > 0 || spells.Keywords.Count > 0 || spells.Schools.Count > 0);
 
             private HashSet<string> CollectActorKeywords()
@@ -541,6 +624,13 @@ namespace TrueUnleveledSkyrim.Patch
             if (definition.Factions.Count > 0 && !definition.Factions.Any(faction => traits.FactionIDs.Contains(faction)))
                 return "factions";
 
+            if (definition.RequiredEquipmentKeywords.Count > 0 && !definition.RequiredEquipmentKeywords.Any(keyword => traits.EquipmentKeywords.Contains(keyword)))
+                return "equipment keywords";
+
+            if (definition.MinSkillLevel > 0 && tree.ProxySkill is Skill minimumSkill &&
+                (npc.PlayerSkills is null || npc.PlayerSkills.SkillValues[minimumSkill] < definition.MinSkillLevel))
+                return "skill level below " + definition.MinSkillLevel;
+
             // Non-caster guard: a tree proxied by a magic school only applies to NPCs that really have a spell of that school.
             if (tree.ProxySkill is Skill proxySkill && MagicSchools.Contains(proxySkill) && !traits.Spells.Schools.Contains(proxySkill.ToString()))
                 return "no " + proxySkill + " spell";
@@ -571,6 +661,10 @@ namespace TrueUnleveledSkyrim.Patch
                     PatchReport.Trace(npc, "Custom tree '" + tree.Definition.TreeName + "': not qualified (" + failedCriterion + ")");
                 }
             }
+
+            if (PatchReport.IsWatched(npc) && trees.Any(tree => tree.Definition.RequiredEquipmentKeywords.Count > 0))
+                PatchReport.Trace(npc, "Equipment keywords found on its weapons and armor (inventory, outfit, leveled lists, template): " +
+                    (traits.EquipmentKeywords.Count == 0 ? "none" : string.Join(", ", traits.EquipmentKeywords.OrderBy(keyword => keyword, StringComparer.OrdinalIgnoreCase))));
 
             if (traits.HasSpells)
                 ++npcsWithSpells;
