@@ -483,6 +483,11 @@ namespace TrueUnleveledSkyrim.Patch
                     Console.WriteLine("[Warning] Spell rule spell '" + id + "' was not found in the load order.");
             }
 
+            // The carry-over compares the winning record of an NPC with the other versions of it, which needs every plugin's NPCs.
+            if (compiledRules.Any(rule => rule.Definition.CarryOverSpells.SpellIDs.Count + rule.Definition.CarryOverSpells.Plugins.Count + rule.Definition.CarryOverSpells.Keywords.Count +
+                                          rule.Definition.CarryOverSpells.Elements.Count + rule.Definition.CarryOverSpells.Schools.Count > 0))
+                NpcVersions.EnsureBuilt(state);
+
             Console.WriteLine("Spell rules: " + compiledRules.Count + " active, " + spellGroups.Count + " spell groups.");
         }
 
@@ -559,8 +564,6 @@ namespace TrueUnleveledSkyrim.Patch
         private static readonly HashSet<FormKey> encounterableNpcs = new();
         private static readonly HashSet<FormKey> givenNpcs = new();
 
-        // Every plugin of the load order, highest priority first, to look through all versions of an NPC.
-        private static readonly List<ISkyrimModGetter> loadOrderMods = new();
 
         // The blacklist settings. Spells in here are never given to anyone, not even by a spell rule that names them.
         private static readonly HashSet<string> globallyBlockedSpells = new(StringComparer.OrdinalIgnoreCase);
@@ -587,7 +590,6 @@ namespace TrueUnleveledSkyrim.Patch
             compiledRules.Clear();
             spellGroups.Clear();
             givenNpcs.Clear();
-            loadOrderMods.Clear();
             globallyBlockedSpells.Clear();
             globallyBlockedPlugins.Clear();
             npcsGivenSpells = 0;
@@ -651,7 +653,6 @@ namespace TrueUnleveledSkyrim.Patch
             Reset();
             var settings = Patcher.ModSettings.Value.NPCs;
             LoadRules(state);
-            loadOrderMods.AddRange(state.LoadOrder.PriorityOrder.Select(listing => listing.Mod).OfType<ISkyrimModGetter>());
 
             foreach (var placedNpc in state.LoadOrder.PriorityOrder.PlacedNpc().WinningOverrides())
             {
@@ -1048,18 +1049,15 @@ namespace TrueUnleveledSkyrim.Patch
 
             List<ISpellGetter> toAdd = new();
             int versionsSearched = 0;
-            foreach (ISkyrimModGetter mod in loadOrderMods)
+            foreach (var (versionPlugin, version) in NpcVersions.Of(npc.FormKey))
             {
-                if (!mod.Npcs.TryGetValue(npc.FormKey, out var version))
-                    continue;
-
                 ++versionsSearched;
                 foreach (var spellLink in version.ActorEffect.EmptyIfNull())
                 {
                     if (known.Contains(spellLink.FormKey))
                         continue;
 
-                    if (!spellLink.TryResolve(linkCache, out var spellRecord) || spellRecord is not ISpellGetter spell)
+                    if (spellLink.TryResolve(linkCache) is not ISpellGetter spell)
                         continue;
 
                     if (IsGloballyBlocked(spell))
@@ -1073,7 +1071,7 @@ namespace TrueUnleveledSkyrim.Patch
 
                     known.Add(spellLink.FormKey);
                     toAdd.Add(spell);
-                    PatchReport.Add(npc, "Spell carried over from " + mod.ModKey.FileName.String + ": " + (spell.EditorID ?? spell.FormKey.ToString()));
+                    PatchReport.Add(npc, "Spell carried over from " + versionPlugin.FileName.String + ": " + (spell.EditorID ?? spell.FormKey.ToString()));
                 }
             }
 
@@ -1444,7 +1442,7 @@ namespace TrueUnleveledSkyrim.Patch
 
             // Resolved through the read-only view, the same way the original spell patcher did it.
             INpcGetter npcView = npc;
-            if (!spellsFromPerks && npcView.CombatStyle.TryResolve(linkCache, out var combatStyle))
+            if (!spellsFromPerks && npcView.CombatStyle.TryResolve(linkCache) is ICombatStyleGetter combatStyle)
             {
                 string styleId = combatStyle.EditorID?.ToLowerInvariant() ?? "";
                 if (styleId.Contains("archer") || styleId.Contains("warrior") || styleId.Contains("melee") ||

@@ -1,6 +1,8 @@
 using Noggog;
+using Mutagen.Bethesda;
 using Mutagen.Bethesda.Plugins;
 using Mutagen.Bethesda.Plugins.Cache;
+using Mutagen.Bethesda.Plugins.Records;
 using Mutagen.Bethesda.Skyrim;
 using Mutagen.Bethesda.Synthesis;
 
@@ -19,23 +21,18 @@ namespace TrueUnleveledSkyrim.Patch
         // Plugins that create perks that should be kept on any version of an NPC.
         private static readonly HashSet<ModKey> perkPlugins = new();
 
-        private static readonly List<ISkyrimModGetter> loadOrderMods = new();
+        private static bool enabled;
         private static int npcsChanged;
         private static int perksAdded;
-
-        private static void Reset()
-        {
-            npcPlugins.Clear();
-            perkPlugins.Clear();
-            loadOrderMods.Clear();
-            npcsChanged = 0;
-            perksAdded = 0;
-        }
 
         // Reads the settings. Call once before the NPC loop.
         public static void Prepare(IPatcherState<ISkyrimMod, ISkyrimModGetter> state)
         {
-            Reset();
+            npcPlugins.Clear();
+            perkPlugins.Clear();
+            enabled = false;
+            npcsChanged = 0;
+            perksAdded = 0;
 
             var settings = Patcher.ModSettings.Value.NPCs;
             npcPlugins.UnionWith(settings.CarryOverPerksFromNpcPlugins);
@@ -43,14 +40,15 @@ namespace TrueUnleveledSkyrim.Patch
             if (npcPlugins.Count == 0 && perkPlugins.Count == 0)
                 return;
 
-            loadOrderMods.AddRange(state.LoadOrder.PriorityOrder.Select(listing => listing.Mod).OfType<ISkyrimModGetter>());
+            NpcVersions.EnsureBuilt(state);
+            enabled = true;
             Console.WriteLine("Perk carry-over: " + npcPlugins.Count + " NPC plugins and " + perkPlugins.Count + " perk plugins are watched.");
         }
 
         // Adds the perks that other versions of the NPC have and the winning record lacks. Returns true if the NPC was changed.
         public static bool Apply(Npc npc, ILinkCache linkCache)
         {
-            if (loadOrderMods.Count == 0)
+            if (!enabled)
                 return false;
 
             // An NPC that inherits its perks from a template doesn't use its own.
@@ -59,12 +57,12 @@ namespace TrueUnleveledSkyrim.Patch
 
             HashSet<FormKey> known = npc.Perks.EmptyIfNull().Select(placement => placement.Perk.FormKey).ToHashSet();
             int added = 0;
-            foreach (ISkyrimModGetter mod in loadOrderMods)
+            foreach (var (versionPlugin, version) in NpcVersions.Of(npc.FormKey))
             {
-                if (!mod.Npcs.TryGetValue(npc.FormKey, out var version) || version.Perks is null)
+                if (version.Perks is null)
                     continue;
 
-                bool fromWatchedNpcPlugin = npcPlugins.Contains(mod.ModKey);
+                bool fromWatchedNpcPlugin = npcPlugins.Contains(versionPlugin);
                 foreach (var placement in version.Perks)
                 {
                     FormKey perkKey = placement.Perk.FormKey;
@@ -76,14 +74,15 @@ namespace TrueUnleveledSkyrim.Patch
                         continue;
 
                     // A perk that can't be found would only be an error in xEdit.
-                    if (!placement.Perk.TryResolve(linkCache, out var perk))
+                    IPerkGetter? perk = placement.Perk.TryResolve(linkCache);
+                    if (perk is null)
                         continue;
 
                     npc.Perks ??= new();
                     npc.Perks.Add(new PerkPlacement() { Perk = perk.ToLink(), Rank = placement.Rank });
                     known.Add(perkKey);
                     ++added;
-                    PatchReport.Add(npc, "Perk carried over from " + mod.ModKey.FileName.String + ": " + (perk.EditorID ?? perkKey.ToString()));
+                    PatchReport.Add(npc, "Perk carried over from " + versionPlugin.FileName.String + ": " + (perk.EditorID ?? perkKey.ToString()));
                 }
             }
 
@@ -97,7 +96,7 @@ namespace TrueUnleveledSkyrim.Patch
 
         public static void PrintSummary()
         {
-            if (loadOrderMods.Count == 0)
+            if (!enabled)
                 return;
 
             Console.WriteLine("Perk carry-over: " + perksAdded + " perks added back to " + npcsChanged + " NPCs.\n");

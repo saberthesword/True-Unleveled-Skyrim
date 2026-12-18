@@ -358,7 +358,7 @@ namespace TrueUnleveledSkyrim.Patch
             for (int i = npc.Perks.Count - 1; i >= 0; --i)
             {
                 IFormLink<IPerkGetter> perkLink = npc.Perks[i].Perk;
-                if (!perkLink.IsNull && perkLink.TryResolve(linkCache, out var resolvedPerk))
+                if (!perkLink.IsNull && perkLink.TryResolve(linkCache) is not null)
                     continue;
 
                 unresolvablePerkKeys.Add(perkLink.FormKey);

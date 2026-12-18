@@ -453,7 +453,8 @@ namespace TrueUnleveledSkyrim.Patch
                         ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                         foreach (var keywordLink in itemKeywords.EmptyIfNull())
                         {
-                            if (keywordLink.TryResolve(linkCache, out var keyword) && keyword.EditorID is not null)
+                            IKeywordGetter? keyword = keywordLink.TryResolve(linkCache);
+                            if (keyword?.EditorID is not null)
                                 ids.Add(keyword.EditorID.Trim());
                         }
 
@@ -465,9 +466,10 @@ namespace TrueUnleveledSkyrim.Patch
 
                 void AddItem(FormKey itemKey)
                 {
-                    if (itemKey == FormKey.Null || !linkCache.TryResolve(new FormLink<IItemGetter>(itemKey), out var item))
+                    if (itemKey == FormKey.Null)
                         return;
 
+                    IItemGetter? item = new FormLink<IItemGetter>(itemKey).TryResolve(linkCache);
                     switch (item)
                     {
                         case ILeveledItemGetter leveledList:
@@ -496,7 +498,8 @@ namespace TrueUnleveledSkyrim.Patch
                     foreach (var entry in source.Items.EmptyIfNull())
                         AddItem(entry.Item.Item.FormKey);
 
-                    if (source.DefaultOutfit.TryResolve(linkCache, out var outfit))
+                    IOutfitGetter? outfit = source.DefaultOutfit.TryResolve(linkCache);
+                    if (outfit is not null)
                     {
                         foreach (var target in outfit.Items.EmptyIfNull())
                             AddItem(target.FormKey);
@@ -506,10 +509,7 @@ namespace TrueUnleveledSkyrim.Patch
                     if (!source.Configuration.TemplateFlags.HasFlag(NpcConfiguration.TemplateFlag.Inventory) || source.Template.IsNull)
                         break;
 
-                    if (source.Template.TryResolve(linkCache, out var templateSpawn))
-                        source = templateSpawn as INpcGetter;
-                    else
-                        source = null;
+                    source = source.Template.TryResolve(linkCache) as INpcGetter;
                 }
 
                 return keywords;
